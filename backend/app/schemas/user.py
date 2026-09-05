@@ -1,0 +1,55 @@
+from datetime import datetime
+
+from pydantic import BaseModel, EmailStr, Field, field_validator
+
+from ..core.config import settings
+
+
+class UserCreate(BaseModel):
+    """Payload for local (email/password) registration."""
+
+    email: EmailStr
+    password: str = Field(min_length=settings.password_min_length)
+    name: str | None = Field(default=None, max_length=100)
+
+    @field_validator("password")
+    @classmethod
+    def _password_not_spaces(cls, value: str) -> str:
+        if value != value.strip():
+            raise ValueError("Password must not contain leading/trailing spaces")
+        return value
+
+
+class UserLogin(BaseModel):
+    """Payload for local (email/password) login."""
+
+    email: EmailStr
+    password: str
+
+
+class UserOut(BaseModel):
+    id: str
+    email: EmailStr
+    name: str | None = None
+    avatar_url: str | None = None
+    provider: str
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class TokenOut(BaseModel):
+    access_token: str
+    refresh_token: str
+    token_type: str = "bearer"
+    user: UserOut
+
+
+class RefreshTokenIn(BaseModel):
+    refresh_token: str
+
+
+class AuthTokensOut(BaseModel):
+    access_token: str
+    refresh_token: str
+    token_type: str = "bearer"

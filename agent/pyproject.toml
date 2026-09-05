@@ -1,0 +1,24 @@
+[project]
+name = "relog-agent"
+version = "0.1.0"
+description = "Ship log files from any project to the Relog log-analysis API."
+requires-python = ">=3.10"
+dependencies = [
+    "httpx>=0.27",
+]
+
+[project.optional-dependencies]
+local = [
+    "groq>=0.37",
+]
+
+[project.scripts]
+relog-agent = "relog_agent.cli:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["relog_agent*"]

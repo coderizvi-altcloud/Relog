@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Relog — Log Intelligence</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🛰️</text></svg>" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body class="min-h-screen text-slate-200 antialiased relog-bg">
+  <div class="aurora" aria-hidden="true"></div>
+
+  <!-- ───────────────────────── Header ───────────────────────── -->
+  <header class="sticky top-0 z-40 backdrop-blur-xl bg-[#070b14]/70 border-b border-white/5">
+    <div class="max-w-7xl mx-auto px-5 h-16 flex items-center gap-6">
+      <div class="flex items-center gap-2.5 select-none">
+        <div class="w-8 h-8 rounded-xl bg-gradient-to-br from-cyan-400 to-indigo-600 flex items-center justify-center shadow-lg shadow-indigo-500/30">
+          <span class="text-white font-black text-sm">R</span>
+        </div>
+        <div>
+          <div class="font-semibold leading-none tracking-tight text-slate-50">Relog</div>
+          <div class="text-[10px] uppercase tracking-widest text-slate-500 mt-0.5">log intelligence</div>
+        </div>
+      </div>
+
+      <nav class="ml-4 flex items-center gap-1 text-sm font-medium">
+        <button data-tab="live" class="tab-btn active px-4 py-2 rounded-lg text-slate-300 hover:text-white transition">Live feed</button>
+        <button data-tab="analyze" class="tab-btn px-4 py-2 rounded-lg text-slate-300 hover:text-white transition">Analyze</button>
+        <button data-tab="history" class="tab-btn px-4 py-2 rounded-lg text-slate-300 hover:text-white transition">History</button>
+      </nav>
+
+      <div class="ml-auto flex items-center gap-3">
+        <div id="conn-pill" class="hidden items-center gap-2 text-xs px-3 py-1.5 rounded-full border border-emerald-400/20 bg-emerald-400/10 text-emerald-300">
+          <span class="dot"></span> live
+        </div>
+        <button id="simulate-btn" class="hidden md:flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg border border-white/10 hover:border-white/25 hover:bg-white/5 transition">
+          <span>⚡</span> Simulate error
+        </button>
+        <button id="settings-btn" class="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg border border-white/10 hover:border-white/25 hover:bg-white/5 transition">
+          <span>⚙️</span> Settings
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-7xl mx-auto px-5 py-8">
+
+    <!-- ─────────────────── Stats strip ─────────────────── -->
+    <section class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
+      <div class="stat-card">
+        <div class="stat-label">Errors detected</div>
+        <div id="stat-errors" class="stat-value text-rose-300">0</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Fatal</div>
+        <div id="stat-fatal" class="stat-value text-fuchsia-300">0</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Warnings</div>
+        <div id="stat-warnings" class="stat-value text-amber-300">0</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Explained by AI</div>
+        <div id="stat-explained" class="stat-value text-cyan-300">0</div>
+      </div>
+    </section>
+
+    <!-- ─────────────────── Live panel ─────────────────── -->
+    <section id="panel-live" class="panel">
+      <div class="flex items-center justify-between mb-5">
+        <div>
+          <h2 class="text-lg font-semibold text-slate-50">Live feed</h2>
+          <p class="text-sm text-slate-500 mt-0.5">Errors stream here the moment an agent (or the simulate button) ships them.</p>
+        </div>
+      </div>
+      <div id="live-feed" class="space-y-3 empty:block">
+        <div id="live-empty" class="glass rounded-2xl p-10 text-center text-slate-500 border-dashed border border-white/10">
+          <div class="text-4xl mb-3">📡</div>
+          <p class="font-medium text-slate-300">Waiting for errors…</p>
+          <p class="text-sm mt-1">Connect a key in Settings, then run the agent or click "Simulate error".</p>
+          <button data-tab="analyze" class="tab-btn mt-4 text-sm px-4 py-2 rounded-lg bg-indigo-600/20 text-indigo-300 border border-indigo-500/30 hover:bg-indigo-600/30 transition">Or analyze a log now →</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ─────────────────── Analyze panel ─────────────────── -->
+    <section id="panel-analyze" class="panel hidden">
+      <div class="mb-5">
+        <h2 class="text-lg font-semibold text-slate-50">Analyze a log</h2>
+        <p class="text-sm text-slate-500 mt-0.5">Paste lines or drop a <code class="text-cyan-300">.log</code> file. Every error line gets a human explanation.</p>
+      </div>
+      <div class="grid lg:grid-cols-5 gap-5">
+        <div class="lg:col-span-3 space-y-3">
+          <textarea id="log-input" spellcheck="false"
+            class="w-full h-72 rounded-2xl bg-[#0a0f1c]/80 border border-white/10 focus:border-cyan-400/50 focus:ring-2 focus:ring-cyan-400/10 outline-none p-4 font-mono text-[13px] leading-relaxed resize-none placeholder:text-slate-600 transition"
+            placeholder="2025-09-05 15:45:01 ERROR Database connection refused on 5432&#10;Traceback (most recent call last):&#10;  File \"app/db.py\", line 42, in connect&#10;    raise TimeoutException(&quot;waiting for task queue&quot;)&#10;WARNING retrying in 3s…"></textarea>
+          <div class="flex flex-wrap items-center gap-3">
+            <label class="cursor-pointer text-xs px-4 py-2.5 rounded-xl border border-dashed border-white/20 hover:border-cyan-400/50 hover:text-cyan-300 transition text-slate-400">
+              📄 Upload .log file
+              <input id="file-input" type="file" accept=".log,.txt" class="hidden" />
+            </label>
+            <button id="analyze-btn" class="ml-auto text-sm font-semibold px-5 py-2.5 rounded-xl bg-gradient-to-r from-cyan-500 to-indigo-600 text-white shadow-lg shadow-indigo-500/30 hover:brightness-110 active:scale-[.98] transition">
+              Analyze ⟶
+            </button>
+          </div>
+        </div>
+        <div class="lg:col-span-2 space-y-3">
+          <div id="analyze-result" class="space-y-3"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ─────────────────── History panel ─────────────────── -->
+    <section id="panel-history" class="panel hidden">
+      <div class="flex items-center justify-between mb-5">
+        <div>
+          <h2 class="text-lg font-semibold text-slate-50">History</h2>
+          <p class="text-sm text-slate-500 mt-0.5">Reports persisted to your Relog backend.</p>
+        </div>
+        <button id="refresh-history" class="text-xs px-3 py-1.5 rounded-lg border border-white/10 hover:border-white/25 transition">↻ Refresh</button>
+      </div>
+      <div id="history-list" class="space-y-3">
+        <div class="glass rounded-2xl p-10 text-center text-slate-500">
+          <p class="font-medium text-slate-300">No saved reports.</p>
+          <p class="text-sm mt-1">Feature analysis — none of your runs were persisted yet.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ─────────────────── Settings modal ─────────────────── -->
+  <div id="settings-modal" class="modal hidden">
+    <div class="modal-backdrop" onclick="closeSettings()"></div>
+    <div class="modal-card">
+      <div class="flex items-center justify-between mb-6">
+        <h3 class="text-lg font-semibold text-slate-50">Connection settings</h3>
+        <button onclick="closeSettings()" class="text-slate-500 hover:text-white text-xl leading-none">&times;</button>
+      </div>
+      <div class="space-y-4">
+        <div>
+          <label class="label" for="set-url">Relog server URL</label>
+          <input id="set-url" type="text" placeholder="https://relog.example.com" class="input" />
+          <p class="hint">Leave empty to use this page's own server.</p>
+        </div>
+        <div>
+          <label class="label" for="set-relog">Relog API key <code class="text-cyan-300 text-xs">relog_…</code></label>
+          <input id="set-relog" type="password" placeholder="relog_..." class="input" />
+          <p class="hint">Used for the live feed (streams only your events), history and persistence.</p>
+        </div>
+        <div>
+          <label class="label" for="set-groq">Your Groq key <code class="text-fuchsia-300 text-xs">gsk_…</code></label>
+          <input id="set-groq" type="password" placeholder="gsk_..." class="input" />
+          <p class="hint">Optional — if set, analysis uses <em>your</em> key instead of the server's.</p>
+        </div>
+      </div>
+      <div class="flex items-center justify-end gap-3 mt-8">
+        <button onclick="closeSettings()" class="text-sm px-4 py-2 rounded-lg border border-white/10 hover:bg-white/5 transition">Cancel</button>
+        <button onclick="saveSettings()" class="text-sm font-semibold px-5 py-2 rounded-lg bg-gradient-to-r from-cyan-500 to-indigo-600 text-white hover:brightness-110 transition">Save &amp; connect</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast-box" class="fixed bottom-5 right-5 z-50 space-y-2"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

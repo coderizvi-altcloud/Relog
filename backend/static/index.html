@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Relog — Log Error Intelligence</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">Relog</div>
+    <div id="user-chip" class="user-chip hidden">
+      <img id="avatar" class="avatar" alt="" />
+      <span id="user-name"></span>
+      <button id="logout-btn" class="ghost-btn" title="Sign out">Sign out</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Step 1: Google auth -->
+    <section id="step-auth" class="card">
+      <h1>Sign in with Google</h1>
+      <p>Connect your account to analyze your application logs and get instant fixes.</p>
+      <div id="google-button" class="google-btn"></div>
+      <p id="auth-error" class="error hidden"></p>
+    </section>
+
+    <!-- Step 2: connect + analyze -->
+    <section id="step-work" class="card hidden">
+      <h2>Connect your log source</h2>
+      <p class="muted">Point Relog at a log file on this machine. The agent will read the recent tail, detect errors, and explain each one with a fix.</p>
+
+      <div class="form-row">
+        <label for="log-path">Log file path</label>
+        <input id="log-path" type="text" placeholder="/var/log/app.log or /home/you/logs/app.log" />
+      </div>
+      <div class="form-row">
+        <label for="tail-lines">Lines to analyze</label>
+        <input id="tail-lines" type="number" value="200" min="1" max="5000" />
+      </div>
+      <div id="groq-row" class="form-row">
+        <label for="groq-key">Your Groq key <span class="optional">(optional — server key is used otherwise)</span></label>
+        <input id="groq-key" type="password" placeholder="gsk_..." autocomplete="off" />
+      </div>
+      <div class="form-row">
+        <button id="run-btn" class="primary-btn">Run the agent</button>
+      </div>
+      <p id="work-error" class="error hidden"></p>
+
+      <!-- Once-created API key -->
+      <div id="key-box" class="key-box hidden">
+        <strong>Agent API key (shown once)</strong>
+        <code id="api-key"></code>
+      </div>
+    </section>
+
+    <!-- Step 3: results -->
+    <section id="step-results" class="result-section hidden">
+      <h2>Errors found</h2>
+      <div id="results" class="results"></div>
+    </section>
+
+    <section id="step-history" class="result-section hidden">
+      <h2>Recent analysis</h2>
+      <div id="history" class="results"></div>
+    </section>
+  </main>
+
+  <script src="https://accounts.google.com/gsi/client"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>

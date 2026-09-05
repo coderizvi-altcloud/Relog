@@ -1,0 +1,30 @@
+[project]
+name = "relog"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "langgraph",
+    "langchain-groq",
+    "langchain-core",
+    "groq",
+    "fastapi[standard]>=0.141.1",
+    "slowapi",
+    "redis",
+    "psycopg[binary]",
+    "sqlalchemy>=2.0",
+    "aiosqlite",
+    "pydantic-settings>=2.0",
+    "PyJWT>=2.8",
+    "passlib[bcrypt]>=1.7.4",
+    "email-validator",
+    "python-multipart",
+    "python-dotenv",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest",
+]
+
+[tool.setuptools]
+packages = []

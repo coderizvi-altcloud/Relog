@@ -1,0 +1,95 @@
+"""Refresh-token store backed by Redis, with an in-memory fallback.
+
+When ``REDIS_URL`` is set the store uses that Redis instance (e.g. Upstash /
+local redis-server). Otherwise it transparently falls back to a process-local
+dict so the app runs and tests pass without a Redis server.
+"""
+
+from __future__ import annotations
+
+import secrets
+import threading
+import time
+
+from .config import settings
+
+_REFRESH_TTL_SECONDS = settings.refresh_token_expire_days * 24 * 60 * 60
+
+
+class _MemoryStore:
+    """Thread-safe in-memory store mimicking the Redis interface we use."""
+
+    def __init__(self) -> None:
+        self._data: dict[str, tuple[str, float]] = {}
+        self._lock = threading.Lock()
+
+    def set(self, token: str, value: str, ex: int) -> None:
+        with self._lock:
+            self._data[token] = (value, time.monotonic() + ex)
+
+    def get(self, token: str) -> str | None:
+        with self._lock:
+            entry = self._data.get(token)
+            if entry is None:
+                return None
+            value, expires_at = entry
+            if time.monotonic() > expires_at:
+                self._data.pop(token, None)
+                return None
+            return value
+
+    def delete(self, token: str) -> None:
+        with self._lock:
+            self._data.pop(token, None)
+
+
+class RefreshTokenStore:
+    """Store/validate/revoke refresh tokens for a user.
+
+    Each refresh token maps to a user id and expires after
+    ``REFRESH_TOKEN_EXPIRE_DAYS``.
+    """
+
+    def __init__(self, redis_url: str | None = settings.redis_url) -> None:
+        self._redis_url = redis_url
+        self._redis = None
+        if redis_url:
+            try:
+                import redis
+
+                self._redis = redis.from_url(redis_url, decode_responses=True)
+                self._redis.ping()
+            except Exception:
+                self._redis = None
+        self._memory = _MemoryStore() if self._redis is None else None
+
+    @property
+    def available(self) -> bool:
+        return self._redis is not None
+
+    def issue(self, user_id: str) -> str:
+        """Create a new refresh token bound to ``user_id``."""
+        token = secrets.token_urlsafe(48)
+        self.set(token, user_id, _REFRESH_TTL_SECONDS)
+        return token
+
+    def set(self, token: str, user_id: str, ttl_seconds: int) -> None:
+        if self._redis is not None:
+            self._redis.set(token, user_id, ex=ttl_seconds)
+        else:
+            self._memory.set(token, user_id, ttl_seconds)
+
+    def user_id(self, token: str) -> str | None:
+        if self._redis is not None:
+            return self._redis.get(token)
+        return self._memory.get(token)
+
+    def revoke(self, token: str) -> None:
+        if self._redis is not None:
+            self._redis.delete(token)
+        else:
+            self._memory.delete(token)
+
+
+# Singleton shared across the app.
+refresh_token_store: RefreshTokenStore = RefreshTokenStore()
