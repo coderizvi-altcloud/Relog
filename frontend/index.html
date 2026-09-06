@@ -79,6 +79,7 @@
           <div class="text-4xl mb-3">📡</div>
           <p class="font-medium text-slate-300">Waiting for errors…</p>
           <p class="text-sm mt-1">Connect a key in Settings, then start watching a log in Monitor, run the agent, or click "Simulate error".</p>
+          <a href="https://console.groq.com/keys" target="_blank" rel="noopener" class="inline-block mt-3 text-xs px-4 py-2 rounded-lg bg-fuchsia-600/20 text-fuchsia-300 border border-fuchsia-500/30 hover:bg-fuchsia-600/30 transition">Get a free Groq key for AI explanations →</a>
           <button data-tab="analyze" class="tab-btn mt-4 text-sm px-4 py-2 rounded-lg bg-indigo-600/20 text-indigo-300 border border-indigo-500/30 hover:bg-indigo-600/30 transition">Or watch a log file continuously →</button>
         </div>
       </div>
@@ -88,7 +89,7 @@
     <section id="panel-analyze" class="panel hidden">
       <div class="mb-5">
         <h2 class="text-lg font-semibold text-slate-50">Monitor a live source</h2>
-        <p class="text-sm text-slate-500 mt-0.5">Point the backend at a log file (inside <code class="text-cyan-300">ALLOWED_LOG_DIRS</code>) and the agent tails it continuously — every new error is explained and streamed to the Live feed in real time.</p>
+        <p class="text-sm text-slate-500 mt-0.5">Point the backend at a log file (inside <code class="text-cyan-300">ALLOWED_LOG_DIRS</code>) and the agent tails it continuously — every new error is explained (with your <a href="https://console.groq.com/keys" target="_blank" rel="noopener" class="text-cyan-300 hover:text-cyan-200 underline">free Groq key</a>) and streamed to the Live feed in real time.</p>
       </div>
 
       <div class="glass rounded-2xl p-4 mb-6">
@@ -166,8 +167,11 @@
         </div>
         <div>
           <label class="label" for="set-groq">Your Groq key <code class="text-fuchsia-300 text-xs">gsk_…</code></label>
-          <input id="set-groq" type="password" placeholder="gsk_..." class="input" />
-          <p class="hint">Optional — if set, analysis uses <em>your</em> key instead of the server's.</p>
+          <div class="flex gap-2">
+            <input id="set-groq" type="password" placeholder="gsk_..." class="input flex-1" />
+            <button id="set-groq-test" class="text-xs px-3 py-2 rounded-lg border border-white/10 hover:border-white/25 hover:bg-white/5 transition whitespace-nowrap">Test key</button>
+          </div>
+          <p class="hint">No AI explanations yet? Get a <a href="https://console.groq.com/keys" target="_blank" rel="noopener" class="text-cyan-300 hover:text-cyan-200 underline">free Groq API key</a> — sign in at console.groq.com, copy your key, paste it here and hit "Test key". Analysis then uses <em>your</em> key instead of the server's.</p>
         </div>
       </div>
       <div class="flex items-center justify-end gap-3 mt-8">

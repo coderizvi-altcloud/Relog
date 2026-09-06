@@ -4,6 +4,7 @@ const $ = (id) => document.getElementById(id);
 
 // ───────────────────────── Settings ─────────────────────────
 const DEFAULT_SETTINGS = { url: '', relogKey: sessionStorage.getItem('relog_key') || '', groqKey: sessionStorage.getItem('groq_key') || '' };
+const GROQ_CONSOLE_URL = 'https://console.groq.com/keys';   // get a free key here
 let settings = { ...DEFAULT_SETTINGS };
 
 try { settings = { ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem('relog_settings') || '{}') }; } catch {}
@@ -338,6 +339,20 @@ function saveSettings() {
   if (settings.relogKey) { refreshWatchers(); setTimeout(startLive, 150); }
 }
 $('settings-btn').addEventListener('click', openSettings);
+
+async function testGroqKey() {
+  const key = $('set-groq').value.trim();
+  if (!key) { toast(`Paste a Groq key first — get a free one at ${GROQ_CONSOLE_URL}`, 'warn'); return; }
+  const btn = $('set-groq-test');
+  btn.disabled = true;
+  btn.textContent = 'Testing…';
+  try {
+    const out = await api('/api/v1/ai/check-key', { method: 'POST', body: { api_key: key } });
+    toast(out.message, out.valid ? 'ok' : 'err');
+  } catch (e) { toast(e.message, 'err'); }
+  finally { btn.disabled = false; btn.textContent = 'Test key'; }
+}
+$('set-groq-test').addEventListener('click', testGroqKey);
 
 // ───────────────────────── Applies last ─────────────────────────
 $('watch-btn').addEventListener('click', startWatch);

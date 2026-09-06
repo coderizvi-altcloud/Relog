@@ -28,7 +28,7 @@ class Settings(BaseSettings):
     # --- AI / Groq ---------------------------------------------------------
     groq_api_key: str | None = None
     grok_api_key: str | None = None
-    groq_model: str = "llama-3.3-70b-versatile"
+    groq_model: str = "qwen/qwen3.8-27b"
 
     @field_validator("groq_api_key", mode="before")
     @classmethod

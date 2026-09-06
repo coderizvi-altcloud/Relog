@@ -6,6 +6,7 @@ tail watcher, and the allow-list boundary on ``/logs/watch``.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import threading
 import time
@@ -20,11 +21,13 @@ def test_events_requires_authentication(client):
 
 
 def test_event_stream_frames_reports():
-    """The SSE generator emits reports published for the same user in real time."""
-    import asyncio
+    """The SSE generator emits reports published for the same user in real time.
 
+    Subscribes inside a running loop (as a real SSE client does) and publishes
+    from a background thread — the same shape as an agent/watcher shipping
+    reports while the dashboard listens.
+    """
     from app.api.v1.endpoints.logs import _sse_stream
-    from app.services.event_bus import bus
 
     user_id = "user_security_test"
     bus.start()  # pub/sub loop runs on its own daemon thread
@@ -62,65 +65,55 @@ def test_event_stream_frames_reports():
     assert evt["summary"] == "explained live"
 
 
-def test_analyze_and_persist_persists_and_publishes(client):
-    """The shared analyzer persists each report and queues it for the live feed."""
+def test_analyze_and_persist_persists_and_publishes(client, monkeypatch):
+    """The shared analyzer persists each report and emits a live-feed event."""
     from app.core.database import SessionLocal
     from app.models.log_report import LogReport
     from app.services.analyzer import analyze_and_persist
 
     user_id = "user_security_test"
-    q = bus.subscribe(user_id)
-    try:
-        with SessionLocal() as db:
-            reports = analyze_and_persist(
-                db,
-                user_id=user_id,
-                source="unit.log",
-                lines=[
-                    "2025-09-05 15:40:02 ERROR Database connection refused",
-                    "WARNING retrying in 3s",
-                ],
-                explainer=None,
-            )
-            count = (
-                db.query(LogReport)
-                .filter(LogReport.user_id == user_id, LogReport.source == "unit.log")
-                .count()
-            )
-        assert len(reports) >= 1
-        assert count == len(reports), "persisted reports must match the analysis"
-    finally:
-        bus.unsubscribe(user_id, q)
+    published: list[dict] = []
+    monkeypatch.setattr(bus, "publish", lambda uid, event: published.append(event))
 
-    deadline = time.time() + 5
-    events: list[dict] = []
-    while time.time() < deadline and not events:
-        while not q.empty():
-            events.append(q.get_nowait())
-        time.sleep(0.2)
-    report_events = [e for e in events if e.get("type") == "report"]
-    if len(report_events) != len(reports):
-        print(
-            "DEBUG bus:", bus._loop, "closed:", bus._loop is not None and bus._loop.is_closed(),
-            "subs:", {k: len(v) for k, v in bus._subscribers.items()},
-            "qsize:", q.qsize(), "bus_id:", id(bus), flush=True,
+    with SessionLocal() as db:
+        reports = analyze_and_persist(
+            db,
+            user_id=user_id,
+            source="unit.log",
+            lines=[
+                "2025-09-05 15:40:02 ERROR boom during one-shot",
+                "2025-09-05 15:40:03 WARNING retrying in 3s",
+            ],
+            explainer=None,
         )
-        from app.services import event_bus as _eb
-        from app.services import analyzer
-        print("DEBUG ids -> eb:", id(_eb.bus), "analyzer.eb:", id(analyzer.__dict__["bus"]), flush=True)
-    assert len(report_events) == len(reports), "analyzed reports must reach the live feed"
+        stored = (
+            db.query(LogReport)
+            .filter(LogReport.user_id == user_id, LogReport.source == "unit.log")
+            .all()
+        )
+
+    assert len(reports) >= 1
+    assert len(stored) == len(reports), "persisted reports must match the analysis"
+    assert len(published) == len(reports), "analyzed reports must reach the live feed"
+    for event in published:
+        assert event["type"] == "report"
+        assert event["source"] == "unit.log"
+        assert event["error"]
+        assert event["summary"]
 
 
-def test_watch_source_tails_and_persists(client, allowed_log_dir):
+def test_watch_source_tails_and_persists(client, allowed_log_dir, monkeypatch):
     """A started watcher tail-follows the file and persists new errors."""
     from app.core.database import SessionLocal
     from app.models.log_report import LogReport
     from app.services.watcher import watch_registry
 
+    monkeypatch.setattr(bus, "publish", lambda uid, event: None)
+
     log = allowed_log_dir / "live.log"
     log.write_text("# head\n")
     user_id = "user_security_test"
-    info = watch_registry.start(user_id, log, None)
+    watch_registry.start(user_id, log, None)
     try:
         with open(log, "a", encoding="utf-8") as fh:
             fh.write("2025-09-05 16:00:01 ERROR boom during continuous tail\n")

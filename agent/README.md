@@ -6,8 +6,10 @@ the machine itself** using your own Groq key, with no Relog server at all.
 
 The agent is the piece that runs *on the machine where your logs live*. It
 tails log files like `tail -f`, batches the lines, and either streams them to
-the Relog backend or analyzes them locally. Install it into a project you want
-monitoring — no changes to your app's code required.
+the Relog backend or analyzes them locally. Every detected error is printed
+**on the agent side** as it happens — the line, its source and the summary —
+so you see live feedback right in the terminal. Install it into a project you
+want monitoring — no changes to your app's code required.
 
 ## Which key do I give it?
 
@@ -24,15 +26,32 @@ You have two modes; pick whichever fits, just don't pass both:
 - **Groq key** — if you don't have a Relog account/key, plug in your own
   Groq key and the agent analyzes the logs *locally*, returning the same JSON
   (no Relog server running required). `GROQ_API_KEY` / `GROK_API_KEY` env vars
-  are also picked up.
+  are picked up, and the agent also auto-loads them from `backend/.env` (or a
+  `.env` in the current directory) — so a key you put in `backend/.env` just
+  works.
 
 If you pass neither key, the agent refuses with instructions.
+
+## Get a free Groq key
+
+The fastest way to try Relog is with your own **free** Groq API key (no Relog
+server or account needed) — the agent analyzes the logs right on this machine:
+
+1. Go to <https://console.groq.com/keys> and sign in (free tier).
+2. Click **Create API key**, give it a name, and copy the `gsk_...` key.
+3. Paste it into the agent: `relog-agent --log app.log --groq-api-key gsk_...`
+   (or `export GROQ_API_KEY=gsk_...` in your shell / CI secrets).
+
+The agent "authenticates" the key on first use — a rejected key (`401`) is
+reported immediately as `AuthenticationError` so you know the key wasn't
+accepted. The same key can be pasted into the dashboard's *Settings → Your Groq
+key* (with a **Test key** button) to use your quota there instead of the
+server's.
 
 ## Install
 
 ```bash
-pip install ./agent            # base (relog-key / backend mode)
-pip install "./agent[local]"   # + Groq SDK for the local mode
+pip install ./agent            # httpx only — both modes work out of the box
 ```
 
 Requires Python ≥ 3.10 and `httpx`.
@@ -58,14 +77,23 @@ flush_seconds = 3
 ## Run
 
 ```bash
-# Stream forever from one file
+# ⭐ List every error in a log file once, with a fix for each (local Groq key from backend/.env):
+relog-agent --log /var/log/app/server.log --once
+
+# Or auto-discover a project's logs and analyze them all once:
+relog-agent --discover --project-dir ./myapp --once
+
+# Stream forever from one file; every detected error prints its summary live
 relog-agent --log logs/app.log --api-key relog_xxx --url https://relog.example.com
 
 # Auto-discover log files in the current project
 relog-agent --discover --project-dir ./myapp --api-key relog_xxx --url ...
 
 # Ship current file content once, then exit (good for CI or one-off checks)
-relog-agent --log ./logs/error.log --api-key relog_xxx --url ... --once --print-reports
+relog-agent --log ./logs/error.log --api-key relog_xxx --url ... --once
+
+# Run silently in the background (no per-error output)
+relog-agent --log app.log --api-key relog_xxx --url ... --quiet
 
 # Emit analyzed reports as JSON lines (pipe to jq, logstash, etc.)
 relog-agent --log app.log --api-key relog_xxx --url ... --json

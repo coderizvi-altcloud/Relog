@@ -42,6 +42,8 @@ class RelogAgent:
 
     def __init__(self, config: AgentConfig) -> None:
         self.config = config
+        # Accept plain strings too; the config layer may not always coerce.
+        self.config.log_paths = [Path(p) for p in config.log_paths]
         self.mode = self._pick_mode(config)
         self.backend: ShipBackend | LocalBackend = (
             ShipBackend(config) if self.mode == "backend" else LocalBackend(config)
@@ -69,6 +71,12 @@ class RelogAgent:
         shipped = 0
         try:
             for source, line in self._lines(once=once, max_lines=max_lines):
+                if line is None:
+                    # Idle tick (nothing new since the last poll): flush any
+                    # source whose window elapsed, so a lone error line in a
+                    # quiet file is still analysed on schedule.
+                    shipped += self._flush_due()
+                    continue
                 self._buffer(source, line)
                 if self._should_flush(source):
                     shipped += self._flush(source)
@@ -103,7 +111,13 @@ class RelogAgent:
         except Exception:  # noqa: BLE001 - keep the thread alive/logged
             logger.exception("agent crashed in background thread")
 
-    def _lines(self, *, once: bool, max_lines: int | None) -> Iterator[tuple[str, str]]:
+    def _lines(self, *, once: bool, max_lines: int | None) -> Iterator[tuple[str | None, str | None]]:
+        """Yield ``(source, line)`` pairs, or ``(None, None)`` idle ticks.
+
+        When tailing (not ``once``) and every watched file is quiet, an idle
+        tick is yielded so the caller can flush on a time budget instead of
+        waiting for the next line to arrive.
+        """
         merged: list[tuple[str, LogTailer]] = []
         for path in self.config.log_paths:
             source = self._source_name(path)
@@ -119,11 +133,14 @@ class RelogAgent:
         if once or not merged:
             return
 
-        iterators: list[Iterator[str]] = [t.lines() for _, t in merged]
+        iterators: list[Iterator[str | None]] = [
+            t.lines(yield_idle=True) for _, t in merged
+        ]
         sources: list[str] = [s for s, _ in merged]
         consumed = [False] * len(sources)
 
         while not self._stop.is_set():
+            advanced = False
             for i, it in enumerate(iterators):
                 if consumed[i]:
                     continue
@@ -134,6 +151,7 @@ class RelogAgent:
                     continue
                 if line is None:
                     continue
+                advanced = True
                 yield sources[i], line
 
                 if max_lines is not None:
@@ -143,6 +161,10 @@ class RelogAgent:
 
             if all(consumed):
                 return
+            if not advanced:
+                # Nothing new anywhere: hand control back so the caller can
+                # flush sources whose idle window has elapsed.
+                yield None, None
             time.sleep(0.05)
 
     def _source_name(self, path: Path) -> str:
@@ -160,6 +182,14 @@ class RelogAgent:
         elapsed = time.monotonic() - self._last_flush.get(source, 0)
         return len(buf) >= self.config.batch_size or elapsed >= self.config.flush_seconds
 
+    def _flush_due(self) -> int:
+        """Flush any source whose batch-or-idle window has elapsed."""
+        shipped = 0
+        for source in list(self._buffers):
+            if self._buffers[source] and self._should_flush(source):
+                shipped += self._flush(source)
+        return shipped
+
     def _flush(self, source: str) -> int:
         lines = self._buffers.pop(source, [])
         self._last_flush.pop(source, None)
@@ -168,6 +198,8 @@ class RelogAgent:
         reports = self.backend.analyze(source, lines)
         if reports and self.on_report:
             for report in reports:
+                report = dict(report)
+                report.setdefault("source", source)
                 self.on_report(report)
         logger.debug("analyzed %d lines from %s", len(lines), source)
         return 1

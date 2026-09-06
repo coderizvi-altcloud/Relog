@@ -60,6 +60,7 @@ class WatcherRegistry:
                 daemon=True,
             )
             self._watchers[key] = info
+        assert info.thread is not None
         info.thread.start()
         return info
 
@@ -110,7 +111,6 @@ class WatcherRegistry:
         ).start()
 
         buffer: list[str] = []
-        last_flush = time.monotonic()
         try:
             while True:
                 if info.stop.is_set():
@@ -118,19 +118,16 @@ class WatcherRegistry:
                 try:
                     kind, payload = inbox.get(timeout=self.flush_seconds)
                 except queue_mod.Empty:
-                    print(f"WDEBUG idle-flush buffer={len(buffer)}", flush=True)
+                    # Idle window elapsed with no new line: flush what we have.
                     if buffer:
                         self._flush(user_id, info, buffer)
                         buffer.clear()
-                        last_flush = time.monotonic()
                     continue
-                print(f"WDEBUG got kind={kind} payload={payload!r}", flush=True)
                 if kind == "line":
                     buffer.append(payload)  # type: ignore[arg-type]
                     if len(buffer) >= self.batch_size:
                         self._flush(user_id, info, buffer)
                         buffer.clear()
-                        last_flush = time.monotonic()
                 elif kind == "error":
                     raise payload  # type: ignore[misc]
                 else:  # done
@@ -149,14 +146,13 @@ class WatcherRegistry:
     @staticmethod
     def _flush(user_id: str, info: WatcherInfo, buffer: list[str]) -> None:
         with SessionLocal() as db:
-            reports = analyze_and_persist(
+            analyze_and_persist(
                 db,
                 user_id=user_id,
                 source=info.source,
                 lines=buffer,
                 explainer=None,
             )
-            print(f"WDEBUG flush reports={len(reports)} rows={db.query(__import__('app.models.log_report', fromlist=['LogReport']).LogReport).count()}", flush=True)
 
 
 watch_registry = WatcherRegistry()

@@ -51,7 +51,28 @@ class GroqErrorExplainer:
         return response.content if isinstance(response.content, str) else str(response.content)
 
 
-def build_explainer(model: str = "llama-3.3-70b-versatile", api_key: str | None = None) -> GroqErrorExplainer | None:
+def check_groq_key(api_key: str, model: str | None = None) -> str | None:
+    """Verify a Groq key with a one-token chat call.
+
+    Returns ``None`` when the key works, otherwise the provider's error text
+    (bad key, invalid org, rate limit, …). This is what the dashboard's
+    "Test key" button and the agent's key checks call to confirm the user's
+    pasted Groq key before it is used for analysis.
+    """
+    try:
+        llm = ChatGroq(
+            model=model or config.settings.groq_model,
+            temperature=0.2,
+            api_key=api_key,
+        )
+        llm.invoke([HumanMessage(content="ping")], max_tokens=1)
+    except Exception as exc:  # noqa: BLE001 — surface the provider's message
+        message = str(exc).strip() or exc.__class__.__name__
+        return message
+    return None
+
+
+def build_explainer(model: str = "qwen/qwen3.8-27b", api_key: str | None = None) -> GroqErrorExplainer | None:
     """Return an explainer if a Groq API key is available, else ``None``."""
     if not (api_key or os.getenv("GROQ_API_KEY") or os.getenv("GROK_API_KEY")):
         return None

@@ -22,7 +22,7 @@ class AgentConfig:
     url: str = DEFAULT_URL
     api_key: str = ""
     groq_api_key: str = ""
-    groq_model: str = "llama-3.3-70b-versatile"
+    groq_model: str = "qwen/qwen3.8-27b"
     batch_size: int = 50
     flush_seconds: float = 5.0
     source_prefix: str = ""
@@ -112,3 +112,30 @@ def _parse_simple_conf(text: str) -> dict[str, Any]:
             value = [v.strip() for v in value.split(",")]
         data[key] = value
     return data
+
+
+def load_env_file(path: str | Path) -> dict[str, str]:
+    """Parse a ``.env``-style file into a dict of ``str`` values.
+
+    Comments and blank lines are skipped, quotes are stripped. If the file
+    does not exist, an empty dict is returned. This lets the agent pick up
+    keys like ``GROQ_API_KEY`` from the repo's ``backend/.env`` without the
+    user exporting anything manually.
+    """
+    p = Path(path).expanduser()
+    if not p.is_file():
+        return {}
+    data = _parse_simple_conf(p.read_text(encoding="utf-8"))
+    return {key: value for key, value in data.items() if isinstance(value, str)}
+
+
+def preload_env_from_dotenv() -> None:
+    """Fill ``os.environ`` from nearby ``.env`` files when unset.
+
+    Real environment variables always win (``setdefault``). Sources, in order:
+    ``.env`` in the current directory, then the repo's ``backend/.env``.
+    """
+    repo_backend_env = Path(__file__).resolve().parents[2] / "backend" / ".env"
+    for candidate in (Path.cwd() / ".env", repo_backend_env):
+        for key, value in load_env_file(candidate).items():
+            os.environ.setdefault(key, value)

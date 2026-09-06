@@ -29,7 +29,15 @@ class LogTailer:
         except OSError:
             return 0
 
-    def lines(self, *, poll_seconds: float = 0.2) -> Iterator[str]:
+    def lines(
+        self, *, poll_seconds: float = 0.2, yield_idle: bool = False
+    ) -> Iterator[str | None]:
+        """Yield new lines appended to a file, sleeping while the file is idle.
+
+        With ``yield_idle=True`` a ``None`` is yielded on every empty poll so
+        callers can notice quiescence and flush time-based work; ``None`` is
+        never produced otherwise (lines are stripped, non-empty strings).
+        """
         handle = open(self.path, encoding="utf-8", errors="replace")
         handle.seek(self._offset)
         stat = os.fstat(handle.fileno())
@@ -59,6 +67,8 @@ class LogTailer:
                         handle.seek(0)
                         self._offset = 0
                 time.sleep(poll_seconds)
+                if yield_idle:
+                    yield None
         finally:
             handle.close()
 

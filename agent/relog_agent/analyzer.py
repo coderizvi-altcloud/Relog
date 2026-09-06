@@ -10,6 +10,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+import httpx
+
 _LEVEL_RE = re.compile(r"(?i)\b(error|fatal|critical|severe|warn(?:ing)?)\b")
 _EXCEPTION_RE = re.compile(r"\b[A-Z][A-Za-z]+(Error|Exception)\b")
 _MARKERS = (
@@ -35,6 +37,8 @@ SYSTEM_PROMPT = (
     "Likely cause: ...\n"
     "Next step: ..."
 )
+
+GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions"
 
 
 @dataclass
@@ -63,37 +67,38 @@ def _detect(line: str) -> tuple[bool, str]:
 
 
 class GroqLocalClient:
-    """Lazily builds a Groq chat client when needed (``groq`` is optional)."""
+    """Calls the Groq API over HTTPS directly (no extra SDK needed)."""
 
     def __init__(self, api_key: str, model: str) -> None:
-        try:
-            from groq import Groq
-        except ImportError as exc:
-            raise RuntimeError(
-                'Local mode needs the groq package: `pip install "relog-agent[local]"`.'
-            ) from exc
-        self.client = Groq(api_key=api_key)
+        self.api_key = api_key
         self.model = model
 
     def explain(self, error_line: str, context: list[str]) -> str:
         ctx = "\n".join(context[-5:]) if context else "(no surrounding context)"
         try:
-            completion = self.client.chat.completions.create(
-                model=self.model,
-                temperature=0.2,
-                messages=[
-                    {"role": "system", "content": SYSTEM_PROMPT},
-                    {
-                        "role": "user",
-                        "content": (
-                            f"Surrounding log context:\n{ctx}\n\nError line:\n{error_line}"
-                        ),
-                    },
-                ],
+            resp = httpx.post(
+                GROQ_CHAT_URL,
+                headers={"Authorization": f"Bearer {self.api_key}"},
+                json={
+                    "model": self.model,
+                    "temperature": 0.2,
+                    "messages": [
+                        {"role": "system", "content": SYSTEM_PROMPT},
+                        {
+                            "role": "user",
+                            "content": (
+                                f"Surrounding log context:\n{ctx}\n\nError line:\n{error_line}"
+                            ),
+                        },
+                    ],
+                },
+                timeout=30.0,
             )
-            return completion.choices[0].message.content or "(no explanation)"
-        except Exception as exc:  # noqa: BLE001 - degrade gracefully
-            return f"(Groq explanation unavailable: {type(exc).__name__})"
+            resp.raise_for_status()
+            return resp.json()["choices"][0]["message"]["content"] or "(no explanation)"
+        except Exception as exc:  # noqa: BLE001 - degrade gracefully with provider detail
+            detail = str(exc).strip() or type(exc).__name__
+            return f"(Groq explanation unavailable: {detail})"
 
 
 class LocalAnalyzer:
