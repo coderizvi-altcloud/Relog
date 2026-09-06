@@ -30,11 +30,17 @@ class GroqErrorExplainer:
         self,
         model: str | None = None,
         api_key: str | None = None,
+        max_tokens: int | None = None,
     ) -> None:
         api_key = api_key or _resolve_key()
         if not api_key:
             raise RuntimeError("No Groq API key provided or set in the environment")
-        self.llm = ChatGroq(model=model or config.settings.groq_model, temperature=0.2, api_key=api_key)
+        self.llm = ChatGroq(
+            model=model or config.settings.groq_model,
+            temperature=0.2,
+            api_key=api_key,
+            max_tokens=max_tokens or config.settings.groq_max_tokens,
+        )
 
     def explain(self, error_line: str, context: list[str] | None = None) -> str:
         ctx = "\n".join(context[-5:]) if context else "(no surrounding context available)"

@@ -1,16 +1,19 @@
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
+from ....api.deps import get_current_user_async
 from ....core.config import settings
 from ....core.database import get_async_db, get_db
 from ....core.rate_limit import limiter
 from ....core.redis_cache import login_throttle, refresh_token_store
 from ....core.security import create_access_token
 from ....crud import user as user_crud
+from ....models.user import User
 from ....schemas.user import (
     AuthTokensOut,
+    OAuthTokenIn,
     RefreshTokenIn,
     TokenOut,
     UserCreate,
@@ -23,7 +26,11 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 
 
 class PublicConfig(BaseModel):
+    """Non-secret settings the web UI renders against (login buttons, etc.)."""
+
     google_client_id: str | None
+    google_configured: bool
+    github_configured: bool
     groq_configured: bool
 
 
@@ -32,8 +39,16 @@ def public_config():
     """Non-secret values the web UI needs to render (Google client id, etc.)."""
     return PublicConfig(
         google_client_id=settings.google_client_id,
+        google_configured=bool(settings.google_client_id),
+        github_configured=True,  # this token flow needs no server-side secret
         groq_configured=bool(settings.groq_key),
     )
+
+
+@router.get("/me", response_model=UserOut)
+async def me(user: User = Depends(get_current_user_async)):
+    """Return the authenticated user (name, avatar, provider) for the UI header."""
+    return user
 
 
 def _issue_tokens(user_id: str) -> AuthTokensOut:
@@ -115,10 +130,28 @@ async def login(
     )
 
 
+def _oauth_token(body: OAuthTokenIn | None, query_token: str | None) -> str:
+    """Resolve the client-supplied OAuth token from JSON body or query param.
+
+    Both spellings are accepted so any frontend (or a bare OAuth redirect with
+    just a query string) can log in: ``POST /auth/google {"access_token": ...}``
+    or ``POST /auth/google?access_token=...``.
+    """
+    token = query_token or (body.access_token if body else None)
+    if not token:
+        raise HTTPException(status_code=422, detail="Missing access_token")
+    return token
+
+
 @router.post("/google", response_model=TokenOut)
 @limiter.limit("10/minute")
-def login_google(request: Request, access_token: str, db: Session = Depends(get_db)):
-    user = oauth.authenticate_google(db, access_token)
+def login_google(
+    request: Request,
+    body: OAuthTokenIn | None = Body(default=None),
+    access_token: str | None = Query(default=None),
+    db: Session = Depends(get_db),
+):
+    user = oauth.authenticate_google(db, _oauth_token(body, access_token))
     tokens = _issue_tokens(user.id)
     return TokenOut(
         access_token=tokens.access_token,
@@ -129,8 +162,13 @@ def login_google(request: Request, access_token: str, db: Session = Depends(get_
 
 @router.post("/github", response_model=TokenOut)
 @limiter.limit("10/minute")
-def login_github(request: Request, access_token: str, db: Session = Depends(get_db)):
-    user = oauth.authenticate_github(db, access_token)
+def login_github(
+    request: Request,
+    body: OAuthTokenIn | None = Body(default=None),
+    access_token: str | None = Query(default=None),
+    db: Session = Depends(get_db),
+):
+    user = oauth.authenticate_github(db, _oauth_token(body, access_token))
     tokens = _issue_tokens(user.id)
     return TokenOut(
         access_token=tokens.access_token,

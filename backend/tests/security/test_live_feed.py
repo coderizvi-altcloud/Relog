@@ -15,6 +15,13 @@ from app.core import config
 from app.services.event_bus import bus
 
 
+class FakeExplainer:
+    """Deterministic stand-in for GroqErrorExplainer (no network)."""
+
+    def explain(self, error_line: str, context: list[str] | None = None) -> str:
+        return "Meaning: fake explanation\nLikely cause: fake\nNext step: fake"
+
+
 def test_events_requires_authentication(client):
     resp = client.get("/api/v1/logs/events")
     assert resp.status_code == 401
@@ -84,7 +91,7 @@ def test_analyze_and_persist_persists_and_publishes(client, monkeypatch):
                 "2025-09-05 15:40:02 ERROR boom during one-shot",
                 "2025-09-05 15:40:03 WARNING retrying in 3s",
             ],
-            explainer=None,
+            explainer=FakeExplainer(),
         )
         stored = (
             db.query(LogReport)
@@ -113,7 +120,7 @@ def test_watch_source_tails_and_persists(client, allowed_log_dir, monkeypatch):
     log = allowed_log_dir / "live.log"
     log.write_text("# head\n")
     user_id = "user_security_test"
-    watch_registry.start(user_id, log, None)
+    watch_registry.start(user_id, log, None, explainer=FakeExplainer())
     try:
         with open(log, "a", encoding="utf-8") as fh:
             fh.write("2025-09-05 16:00:01 ERROR boom during continuous tail\n")
@@ -139,6 +146,9 @@ def test_watch_source_tails_and_persists(client, allowed_log_dir, monkeypatch):
 def test_watch_endpoint_start_list_and_stop(client, auth_headers, allowed_log_dir, monkeypatch):
     monkeypatch.setattr(config.settings, "allowed_log_dirs", [str(allowed_log_dir)])
     from app.services.watcher import watch_registry
+
+    # Keep the background tail worker offline (no real Groq calls in tests).
+    monkeypatch.setattr(watch_registry, "_explainer", FakeExplainer())
 
     log = allowed_log_dir / "app.log"
     log.write_text("2025-09-05 15:00:01 ERROR seeded error\n")

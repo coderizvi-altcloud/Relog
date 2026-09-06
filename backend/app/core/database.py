@@ -9,8 +9,24 @@ from __future__ import annotations
 
 from .config import settings
 
-# Primary async engine + session (Postgres via asyncpg, or async SQLite).
-if settings.database_url.startswith("sqlite"):
+
+def _engine_url(url: str) -> str:
+    """Normalize a connection string for the engines below.
+
+    Providers (Neon, etc.) hand out plain ``postgresql://`` URLs, which SQLAlchemy
+    maps to the legacy psycopg2 driver. The project's single Postgres dependency
+    is psycopg 3, so route plain Postgres URLs through ``postgresql+psycopg`` —
+    one package serves both the async and the sync engine.
+    """
+    if url.startswith("postgresql://"):
+        return url.replace("postgresql://", "postgresql+psycopg://", 1)
+    return url
+
+
+_db_url = _engine_url(settings.database_url)
+
+# Primary async engine + session (Postgres via psycopg, or async SQLite).
+if _db_url.startswith("sqlite"):
     from sqlalchemy.ext.asyncio import (
         AsyncSession,
         async_sessionmaker,
@@ -18,7 +34,7 @@ if settings.database_url.startswith("sqlite"):
     )
 
     async_engine = create_async_engine(
-        settings.database_url,
+        _db_url,
         connect_args={"check_same_thread": False},
     )
 else:
@@ -29,7 +45,7 @@ else:
     )
 
     async_engine = create_async_engine(
-        settings.database_url,
+        _db_url,
         pool_pre_ping=True,
         pool_recycle=300,
     )
@@ -42,7 +58,7 @@ AsyncSessionLocal = async_sessionmaker(
 from sqlalchemy import create_engine  # noqa: E402
 from sqlalchemy.orm import declarative_base, sessionmaker  # noqa: E402
 
-_sync_url = settings.database_url.replace("+aiosqlite", "").replace("+asyncpg", "")
+_sync_url = _db_url.replace("+aiosqlite", "")
 if _sync_url.startswith("sqlite"):
     engine = create_engine(_sync_url, connect_args={"check_same_thread": False})
 else:

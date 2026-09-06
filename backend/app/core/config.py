@@ -7,13 +7,36 @@ environment variables / the ``.env`` file. Access a single shared instance via
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
+from typing import Annotated
 
 from pydantic import field_validator, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 _BACKEND_DIR = Path(__file__).resolve().parents[2]
 _INSECURE_DEFAULT_SECRET = "change-me-in-production"
+
+
+def _decode_str_list(value) -> list[str]:
+    """Accept a list, a JSON array, or a friendly comma-separated string.
+
+    pydantic-settings would otherwise require JSON for list fields in ``.env``;
+    ``NoDecode`` lets the raw string through and this handles both spellings:
+    ``CORS_ORIGINS=a,b`` or ``CORS_ORIGINS=["a","b"]``.
+    """
+    if isinstance(value, list):
+        return [str(item) for item in value]
+    if value is None:
+        return []
+    if not isinstance(value, str):
+        return value
+    text = value.strip()
+    if not text:
+        return []
+    if text.startswith("["):
+        return json.loads(text)
+    return [part.strip() for part in text.split(",") if part.strip()]
 
 
 class Settings(BaseSettings):
@@ -29,6 +52,9 @@ class Settings(BaseSettings):
     groq_api_key: str | None = None
     grok_api_key: str | None = None
     groq_model: str = "qwen/qwen3.8-27b"
+    # Cap each explanation's output tokens so a single request stays under the
+    # free tier's 1000 output-tokens-per-minute budget (configurable).
+    groq_max_tokens: int = 512
 
     @field_validator("groq_api_key", mode="before")
     @classmethod
@@ -55,7 +81,12 @@ class Settings(BaseSettings):
     # can be tailable remotely. The ``/logs/analyze`` endpoint refuses every
     # other path. Symlinks are handled because the path is resolved first and
     # ``is_relative_to`` is checked against the resolved result.
-    allowed_log_dirs: list[str] = ["~/.relog/logs"]
+    allowed_log_dirs: Annotated[list[str], NoDecode] = ["~/.relog/logs"]
+
+    @field_validator("allowed_log_dirs", mode="before")
+    @classmethod
+    def _decode_allowed_log_dirs(cls, value):
+        return _decode_str_list(value)
 
     @model_validator(mode="after")
     def _security_guards(self) -> "Settings":
@@ -86,7 +117,12 @@ class Settings(BaseSettings):
     redis_url: str | None = None
 
     # --- CORS --------------------------------------------------------------
-    cors_origins: list[str] = ["http://localhost:5173", "http://localhost:3000"]
+    cors_origins: Annotated[list[str], NoDecode] = ["http://localhost:5173", "http://localhost:3000"]
+
+    @field_validator("cors_origins", mode="before")
+    @classmethod
+    def _decode_cors_origins(cls, value):
+        return _decode_str_list(value)
 
     # --- OAuth (Google Identity Services, client-side) ---------------------
     google_client_id: str | None = None

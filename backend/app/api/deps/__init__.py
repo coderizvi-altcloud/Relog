@@ -16,9 +16,14 @@ from ...models.user import User
 _bearer = HTTPBearer(auto_error=False)
 
 
-@limiter.limit("60/minute")
+@limiter.limit("600/minute")
 def rate_limit_stream(request: Request) -> None:
-    """Count every ``/logs/stream`` request (runs before auth resolves)."""
+    """Count every ``/logs/stream`` request (runs before auth resolves).
+
+    Generous on purpose: a continuous agent tails logs in small batches, so a
+    tight per-IP limit would throttle legitimate shipping. The per-user auth
+    boundary and per-account intent checks still apply downstream.
+    """
 
 
 def _resolve_user_id(

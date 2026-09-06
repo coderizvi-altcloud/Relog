@@ -9,7 +9,27 @@ from __future__ import annotations
 import tempfile
 from pathlib import Path
 
+import pytest
+
 from app.core import config
+from app.api.v1.endpoints import logs as logs_ep
+
+
+class _FakeExplainer:
+    """Deterministic stand-in for the Groq explainer (no network).
+
+    ``_pick_explainer`` is monkeypatched to return one of these so the positive
+    analyze tests exercise persistence/publishing without burning (or tripping
+    the rate limit on) the real free-tier key.
+    """
+
+    def explain(self, error_line: str, context: list[str] | None = None) -> str:
+        return "Meaning: fake explanation\nLikely cause: fake\nNext step: fake"
+
+
+@pytest.fixture(autouse=True)
+def _offline_explainer(monkeypatch):
+    monkeypatch.setattr(logs_ep, "_pick_explainer", lambda *a, **k: _FakeExplainer())
 
 
 def test_analyze_rejects_absolute_path_outside_allowed_dir(client, auth_headers, allowed_log_dir, monkeypatch):

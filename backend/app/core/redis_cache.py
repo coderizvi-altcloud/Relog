@@ -7,13 +7,44 @@ dict so the app runs and tests pass without a Redis server.
 
 from __future__ import annotations
 
+import logging
 import secrets
 import threading
 import time
 
 from .config import settings
 
+logger = logging.getLogger("relog.redis")
+
 _REFRESH_TTL_SECONDS = settings.refresh_token_expire_days * 24 * 60 * 60
+
+
+def _try_connect(redis_url: str | None):
+    """Return a Redis client when ``redis_url`` is reachable, else ``None``.
+
+    Any problem (bad URL, TLS missing, instance paused, firewall) falls back
+    to the in-memory store instead of blocking startup — with a short timeout
+    so an unreachable host costs milliseconds, not minutes.
+    """
+    if not redis_url:
+        return None
+    try:
+        import redis
+
+        client = redis.from_url(
+            redis_url,
+            decode_responses=True,
+            socket_connect_timeout=3,
+            socket_timeout=3,
+        )
+        client.ping()
+        return client
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "REDIS_URL unreachable (%s) — falling back to the in-process store.",
+            exc,
+        )
+        return None
 
 
 class _MemoryStore:
@@ -52,15 +83,7 @@ class RefreshTokenStore:
 
     def __init__(self, redis_url: str | None = settings.redis_url) -> None:
         self._redis_url = redis_url
-        self._redis = None
-        if redis_url:
-            try:
-                import redis
-
-                self._redis = redis.from_url(redis_url, decode_responses=True)
-                self._redis.ping()
-            except Exception:
-                self._redis = None
+        self._redis = _try_connect(redis_url)
         self._memory = _MemoryStore() if self._redis is None else None
 
     @property
@@ -105,15 +128,7 @@ class LoginThrottle:
 
     def __init__(self, redis_url: str | None = settings.redis_url) -> None:
         self._redis_url = redis_url
-        self._redis = None
-        if redis_url:
-            try:
-                import redis
-
-                self._redis = redis.from_url(redis_url, decode_responses=True)
-                self._redis.ping()
-            except Exception:
-                self._redis = None
+        self._redis = _try_connect(redis_url)
         self._memory: dict[str, str] = {} if self._redis is None else None
 
     @staticmethod

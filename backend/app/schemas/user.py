@@ -56,6 +56,16 @@ class RefreshTokenIn(BaseModel):
     refresh_token: str
 
 
+class OAuthTokenIn(BaseModel):
+    """Client-side OAuth token (Google Identity Services id_token / GitHub token).
+
+    The frontend obtains this from the provider and hands it to the backend,
+    which verifies it (audience/issuer for Google) and logs the user in.
+    """
+
+    access_token: str
+
+
 class AuthTokensOut(BaseModel):
     access_token: str
     refresh_token: str

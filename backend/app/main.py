@@ -15,6 +15,30 @@ from .services.event_bus import bus
 
 _CORS_ORIGINS = config.settings.cors_origins if isinstance(config.settings.cors_origins, list) else [config.settings.cors_origins]
 
+
+_migrations_applied = False
+
+
+def run_migrations() -> None:
+    """Apply pending Alembic migrations against ``settings.database_url``.
+
+    Runs on every startup so deploys are upgraded automatically. Alembic keeps
+    its own ``alembic_version`` table, so it's idempotent; this process-level
+    guard also skips the (already-applied) check on repeated startups, e.g. the
+    many TestClient lifecycles in the test suite.
+    """
+    global _migrations_applied
+    if _migrations_applied:
+        return
+    from alembic import command
+    from alembic.config import Config
+
+    _backend_dir = Path(__file__).resolve().parents[1]
+    cfg = Config(str(_backend_dir / "alembic.ini"))
+    cfg.set_main_option("script_location", str(_backend_dir / "alembic"))
+    command.upgrade(cfg, "head")
+    _migrations_applied = True
+
 # Guard against misconfiguration: allow_credentials=True with a wildcard
 # origin lets any website send credentialed requests. The config layer also
 # rejects this at Settings validation time; this is a defensive second line.
@@ -27,7 +51,10 @@ if "*" in _CORS_ORIGINS:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Create tables on the async engine (used by async register/login flows).
+    # Apply pending schema migrations (alembic), then create any tables the
+    # migrations don't know about — keep create_all as a safety net for
+    # throwaway/test databases.
+    run_migrations()
     async with async_engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     bus.start()

@@ -125,7 +125,64 @@ agent.run(once=True)
 - **No errors reported** — the file's existing lines are only seen with
   `--once`; continuous mode watches for *new* lines.
 
-## Backend & dashboard
+## Deploy the backend (Render)
 
-The repo also ships a FastAPI backend + web dashboard (live SSE feed, saved
-history, backend-side watchers). Docs for that part are being added.
+1. Push this repo, then in Render: **New → Blueprint** → connect the GitHub
+   repo. The included `render.yaml` points the build at `backend/` and runs
+   `uvicorn app.main:app`.
+2. In the service's **Environment** tab set:
+   - `DATABASE_URL` — your Postgres (e.g. Neon) connection string
+   - `SECRET_KEY` — a strong random value (required when `ENVIRONMENT=prod`)
+   - `ENVIRONMENT` — `prod`
+   - `GROQ_API_KEY` — free key from <https://console.groq.com/keys>
+   - `CORS_ORIGINS` — comma-separated origins of your dashboard
+   - `GOOGLE_CLIENT_ID` — OAuth web client id for Google login
+   - optional: `GROQ_MODEL`, `ALLOWED_LOG_DIRS`, `REDIS_URL`
+3. Health check hits `/health`; OpenAPI docs at `https://<app>.onrender.com/docs`.
+
+Local dev instead: `cd backend && uvicorn app.main:app --reload`.
+
+## Backend API (for the dashboard frontend)
+
+Everything the web UI needs is served by the FastAPI app in `backend/`. All
+endpoints are under `/api/v1`, OpenAPI docs at `/docs`.
+
+### Login
+
+| Endpoint | Purpose |
+|----------|---------|
+| `GET  /auth/config` | public — tells the UI what's available: `google_client_id`, `google_configured`, `github_configured`, `groq_configured` |
+| `POST /auth/google` | send `{"access_token": "<Google id_token>"}` (or `?access_token=`) → `{access_token, refresh_token, user}` |
+| `POST /auth/register` | `{email, password}` local account → tokens |
+| `POST /auth/login` | `{email, password}` → tokens |
+| `POST /auth/refresh` | `{refresh_token}` → fresh token pair |
+| `POST /auth/logout` | `{refresh_token}` revoke |
+| `GET  /auth/me` | Bearer token → current `{id, email, name, avatar_url, provider, created_at}` |
+| `POST /auth/github` | `{"access_token": "<GitHub OAuth token>"}` |
+
+Use the returned token as `Authorization: Bearer <access_token>` for everything
+else (agents instead use `X-API-Key: relog_...` — same permissions).
+
+For Google login the frontend must obtain an id_token (Google Identity
+Services) with the `google_client_id` advertised by `/auth/config`; the backend
+only accepts tokens whose audience matches it.
+
+### Analysis, live feed, history, watchers
+
+| Endpoint | Purpose |
+|----------|---------|
+| `POST /logs/stream` | ingest a batch `{source, lines, groq_api_key?}` → analyzed reports (agents / simulate) |
+| `POST /logs/analyze` | read + analyze the tail of a server log file inside `ALLOWED_LOG_DIRS` |
+| `GET  /logs/events` | **SSE** live feed — one `data: {type:'report', ...}` event per detected error |
+| `GET  /keys/reports` | saved history (per user, across machines) |
+| `POST /keys` | create an agent key `relog_...` (returned once) |
+| `GET  /keys` | list agent keys |
+| `POST /logs/watch` | start a continuous tail of a server log |
+| `POST /logs/watch/stop` | stop a watcher |
+| `GET  /logs/watchers` | list the user's running watchers |
+| `POST /ai/check-key` | `{api_key}` → verify a user's free Groq key works |
+
+So the full loop is: **Google login → agent ships batches with `relog_...` (or
+the JWT) → `/logs/stream` → reports persisted → pushed over `/logs/events` →
+history in `/keys/reports`** — the agent's terminal output and the dashboard
+show the same errors, and server-side watchers need no agent at all.

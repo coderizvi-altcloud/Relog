@@ -17,6 +17,7 @@ from pathlib import Path
 
 from ..core.database import SessionLocal
 from .analyzer import analyze_and_persist
+from .explainer import GroqErrorExplainer
 from .ingester import LogIngester
 
 logger = logging.getLogger("relog.watcher")
@@ -30,6 +31,7 @@ class WatcherInfo:
     source: str
     started_at: float = field(default_factory=time.monotonic)
     stop: threading.Event = field(default_factory=threading.Event)
+    explainer: GroqErrorExplainer | None = field(default=None, repr=False)
     thread: threading.Thread | None = field(default=None, repr=False)
 
     def snapshot(self) -> dict[str, str]:
@@ -39,20 +41,37 @@ class WatcherInfo:
 class WatcherRegistry:
     """Own the full lifecycle of per-user, per-path tail workers."""
 
-    def __init__(self, *, flush_seconds: float = 3.0, batch_size: int = 100) -> None:
+    def __init__(
+        self,
+        *,
+        flush_seconds: float = 3.0,
+        batch_size: int = 100,
+        explainer: GroqErrorExplainer | None = None,
+    ) -> None:
         self._watchers: dict[tuple[str, str], WatcherInfo] = {}
         self._lock = threading.Lock()
         self.flush_seconds = flush_seconds
         self.batch_size = batch_size
+        self._explainer = explainer
 
-    def start(self, user_id: str, path: Path, source: str | None) -> WatcherInfo:
+    def start(
+        self,
+        user_id: str,
+        path: Path,
+        source: str | None,
+        explainer: GroqErrorExplainer | None = None,
+    ) -> WatcherInfo:
         """Begin tailing ``path`` for ``user_id`` (idempotent per path)."""
         key = (user_id, str(path))
         with self._lock:
             existing = self._watchers.get(key)
             if existing is not None and not existing.stop.is_set():
                 return existing
-            info = WatcherInfo(path=str(path), source=source or path.name)
+            info = WatcherInfo(
+                path=str(path),
+                source=source or path.name,
+                explainer=explainer if explainer is not None else self._explainer,
+            )
             info.thread = threading.Thread(
                 target=self._tail_loop,
                 args=(user_id, info),
@@ -143,15 +162,14 @@ class WatcherRegistry:
                 if self._watchers.get((user_id, info.path)) is info:
                     self._watchers.pop((user_id, info.path), None)
 
-    @staticmethod
-    def _flush(user_id: str, info: WatcherInfo, buffer: list[str]) -> None:
+    def _flush(self, user_id: str, info: WatcherInfo, buffer: list[str]) -> None:
         with SessionLocal() as db:
             analyze_and_persist(
                 db,
                 user_id=user_id,
                 source=info.source,
                 lines=buffer,
-                explainer=None,
+                explainer=info.explainer,
             )
 
 
