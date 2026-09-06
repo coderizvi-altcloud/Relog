@@ -91,5 +91,81 @@ class RefreshTokenStore:
             self._memory.delete(token)
 
 
+class LoginThrottle:
+    """Per-account brute-force protection (Redis-backed, in-memory fallback).
+
+    Complements slowapi's per-IP limit: after ``MAX_ATTEMPTS`` failed password
+    attempts for one email, that account is locked out for ``LOCKOUT_SECONDS``.
+    A successful login resets the counter for the account.
+    """
+
+    MAX_ATTEMPTS = 10
+    WINDOW_SECONDS = 900
+    LOCKOUT_SECONDS = 900
+
+    def __init__(self, redis_url: str | None = settings.redis_url) -> None:
+        self._redis_url = redis_url
+        self._redis = None
+        if redis_url:
+            try:
+                import redis
+
+                self._redis = redis.from_url(redis_url, decode_responses=True)
+                self._redis.ping()
+            except Exception:
+                self._redis = None
+        self._memory: dict[str, str] = {} if self._redis is None else None
+
+    @staticmethod
+    def _key(email: str) -> str:
+        return f"login:throttle:{email.lower()}"
+
+    def _read(self, email: str) -> tuple[int, float]:
+        """Return ``(fail_count, locked_until_monotonic)`` for an email."""
+        raw = None
+        if self._redis is not None:
+            raw = self._redis.get(self._key(email))
+        elif self._memory is not None:
+            raw = self._memory.get(self._key(email))
+        if not raw:
+            return 0, 0.0
+        try:
+            count, locked_until = raw.split(",", 1)
+            return int(count), float(locked_until)
+        except (TypeError, ValueError):
+            return 0, 0.0
+
+    def _write(self, email: str, count: int, locked_until: float) -> None:
+        raw = f"{count},{locked_until}"
+        ttl = self.WINDOW_SECONDS + self.LOCKOUT_SECONDS
+        if self._redis is not None:
+            self._redis.setex(self._key(email), ttl, raw)
+        elif self._memory is not None:
+            self._memory[self._key(email)] = raw
+
+    def locked_out(self, email: str) -> bool:
+        _, locked_until = self._read(email)
+        return time.monotonic() < locked_until
+
+    def record_failure(self, email: str) -> None:
+        now = time.monotonic()
+        count, locked_until = self._read(email)
+        if locked_until > now:
+            return
+        count += 1
+        if count >= self.MAX_ATTEMPTS:
+            count = 0
+            locked_until = now + self.LOCKOUT_SECONDS
+        self._write(email, count, locked_until)
+
+    def reset(self, email: str) -> None:
+        key = self._key(email)
+        if self._redis is not None:
+            self._redis.delete(key)
+        elif self._memory is not None:
+            self._memory.pop(key, None)
+
+
 # Singleton shared across the app.
 refresh_token_store: RefreshTokenStore = RefreshTokenStore()
+login_throttle: LoginThrottle = LoginThrottle()

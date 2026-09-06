@@ -15,6 +15,15 @@ from .services.event_bus import bus
 
 _CORS_ORIGINS = config.settings.cors_origins if isinstance(config.settings.cors_origins, list) else [config.settings.cors_origins]
 
+# Guard against misconfiguration: allow_credentials=True with a wildcard
+# origin lets any website send credentialed requests. The config layer also
+# rejects this at Settings validation time; this is a defensive second line.
+if "*" in _CORS_ORIGINS:
+    raise RuntimeError(
+        "Refusing to start: allow_credentials=True cannot be combined with "
+        "cors_origins containing '*'. Configure explicit origins instead."
+    )
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):

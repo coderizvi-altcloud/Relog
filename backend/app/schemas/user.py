@@ -19,6 +19,13 @@ class UserCreate(BaseModel):
             raise ValueError("Password must not contain leading/trailing spaces")
         return value
 
+    @field_validator("password")
+    @classmethod
+    def _password_within_bcrypt_bytes(cls, value: str) -> str:
+        if len(value.encode("utf-8")) > 72:
+            raise ValueError("Password must be at most 72 bytes (UTF-8)")
+        return value
+
 
 class UserLogin(BaseModel):
     """Payload for local (email/password) login."""

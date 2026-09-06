@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from ....core.config import settings
 from ....core.database import get_async_db, get_db
 from ....core.rate_limit import limiter
-from ....core.redis_cache import refresh_token_store
+from ....core.redis_cache import login_throttle, refresh_token_store
 from ....core.security import create_access_token
 from ....crud import user as user_crud
 from ....schemas.user import (
@@ -31,8 +31,8 @@ class PublicConfig(BaseModel):
 def public_config():
     """Non-secret values the web UI needs to render (Google client id, etc.)."""
     return PublicConfig(
-        google_client_id=config.settings.google_client_id,
-        groq_configured=bool(config.settings.groq_key),
+        google_client_id=settings.google_client_id,
+        groq_configured=bool(settings.groq_key),
     )
 
 
@@ -54,9 +54,11 @@ async def register(
     """Create a local account and return access + refresh tokens."""
     existing = await user_crud.get_by_email(db, body.email)
     if existing is not None:
+        # Deliberately generic: distinguishing "already registered" from other
+        # failures would let anyone enumerate which emails have accounts here.
         raise HTTPException(
             status_code=409,
-            detail="An account with this email already exists",
+            detail="Could not create an account with this email",
         )
     user = await user_crud.create_user(
         db,
@@ -80,13 +82,30 @@ async def login(
     body: UserLogin,
     db: AsyncSession = Depends(get_async_db),
 ):
-    """Authenticate with email + password and return access + refresh tokens."""
-    user = await user_crud.authenticate(db, body.email, body.password)
+    """Authenticate with email + password and return access + refresh tokens.
+
+    In addition to the per-IP rate limit, failed attempts for a given email are
+    tracked so an account is temporarily locked out after repeated failures
+    (per-account credential-stuffing protection).
+    """
+    email = body.email.lower()
+    if login_throttle.locked_out(email):
+        # 423 (Locked) is used instead of 429 so the account lockout is
+        # distinguishable from slowapi's per-IP rate limit; the generic 429
+        # handler would otherwise mask the reason.
+        raise HTTPException(
+            status_code=423,
+            detail="Too many failed attempts. Try again later.",
+        )
+
+    user = await user_crud.authenticate(db, email, body.password)
     if user is None:
+        login_throttle.record_failure(email)
         raise HTTPException(
             status_code=401,
             detail="Incorrect email or password",
         )
+    login_throttle.reset(email)
     await user_crud.touch_last_login(db, user)
     tokens = _issue_tokens(user.id)
     return TokenOut(

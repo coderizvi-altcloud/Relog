@@ -1,16 +1,21 @@
-"""Ingest raw log lines (shipped by the user's agent) and return JSON reports.
+"""Ingest raw log lines and stream live reports to the dashboard.
+
+Two ways into the system:
+
+* **Agent / one-shot**: ``POST /logs/stream`` (batches shipped by the user's
+  agent) and ``POST /logs/analyze`` (the backend reads the tail of a file).
+* **Continuous**: ``POST /logs/watch`` starts a background ``tail -f`` on a
+  backend file, and ``GET /logs/events`` streams reports to the dashboard in
+  real time over server-sent events.
 
 The uploader may authenticate with a Relog API key or JWT. If they instead
 provide their **own Groq key** in the body, we explain errors with that key
 and attribute reports to an ephemeral per-key user.
-
-Also exposes ``POST /logs/analyze`` which drives the "connect a source" flow
-from the web UI: the backend reads the tail of a log file, runs the agent
-pipeline, and returns errors plus solutions.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 
@@ -18,35 +23,26 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
-from ....api.deps import get_current_user_id_optional, rate_limit_stream
+from ....api.deps import get_current_user_id, get_current_user_id_optional, rate_limit_stream
 from ....core import config
-from ....crud.log_report import create_log_report
+from ....core.database import get_db
 from ....schemas.log import (
     AnalyzeRequest,
     AnalyzeResponse,
     LogBatchIn,
     LogReportOut,
     LogStreamOut,
+    WatchInfo,
+    WatchRequest,
+    WatchStopRequest,
+    WatchStopStatus,
 )
-from ....core.database import get_db
+from ....services.analyzer import analyze_and_persist
 from ....services.event_bus import bus
 from ....services.explainer import GroqErrorExplainer
-from ....services.pipeline import RelogPipeline
-
-from ....api.deps import get_current_user_id
+from ....services.watcher import watch_registry
 
 router = APIRouter(prefix="/logs", tags=["logs"])
-
-_explainer: GroqErrorExplainer | None = None
-
-
-def _get_pipeline(explainer: GroqErrorExplainer | None) -> RelogPipeline:
-    global _explainer
-    if explainer is not None:
-        return RelogPipeline(explainer=explainer)
-    if _explainer is None and config.settings.groq_key:
-        _explainer = GroqErrorExplainer(model=config.settings.groq_model)
-    return RelogPipeline(explainer=_explainer)
 
 
 def _ephemeral_user(groq_key: str) -> str:
@@ -56,38 +52,71 @@ def _ephemeral_user(groq_key: str) -> str:
     return f"groq-{digest}"
 
 
-def _analyze_and_persist(
-    db: Session,
-    *,
-    user_id: str,
-    source: str,
-    lines: list[str],
-    explainer: GroqErrorExplainer | None,
-) -> list[LogReportOut]:
-    """Run the pipeline over ``lines`` and persist + return the reports."""
-    pipeline = _get_pipeline(explainer)
-    reports = pipeline.process(lines)
-    results: list[LogReportOut] = []
-    for r in reports:
-        summary = r.meaning or f"Flagged because: {r.reason}"
-        create_log_report(
-            db,
-            user_id=user_id,
-            source=source,
-            line_no=r.lineno,
-            level=r.level,
-            error_line=r.line,
-            summary=summary,
+def _resolve_allowed_log_path(requested: str) -> Path:
+    """Resolve a requested log path and verify it stays inside an allowed base dir.
+
+    This is the security boundary for file-reading endpoints: we never accept an
+    arbitrary absolute path from the client. The path is expanded, resolved
+    (following symlinks) and rejected unless the *resolved* result is inside one
+    of the configured ``allowed_log_dirs`` bases. Because symlinks are followed
+    before the ``is_relative_to`` check, a symlink pointing outside an allowed
+    base is refused rather than escaped through.
+    """
+    candidate = Path(requested).expanduser()
+    if not candidate.is_absolute():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="path must be an absolute path inside an allowed log directory",
         )
-        results.append(
-            LogReportOut(
-                error=r.line,
-                summary=summary,
-                level=r.level,
-                line_no=r.lineno,
-            )
+
+    allowed_bases = config.settings.allowed_log_dirs or []
+    if not allowed_bases:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                "No allowed log directories are configured on the server "
+                "(set ALLOWED_LOG_DIRS in the backend .env)."
+            ),
         )
-    return results
+    bases = [Path(base).expanduser().resolve() for base in allowed_bases]
+    resolved = candidate.resolve()
+    if not any(resolved.is_relative_to(base) for base in bases):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="path is outside the configured allowed log directories",
+        )
+    return resolved
+
+
+def _pick_explainer(groq_api_key: str | None, groq_model: str | None) -> GroqErrorExplainer | None:
+    """Prefer the caller's own Groq key, else fall back to the server's."""
+    if groq_api_key:
+        return GroqErrorExplainer(
+            model=groq_model or config.settings.groq_model,
+            api_key=groq_api_key,
+        )
+    return None
+
+
+async def _sse_stream(user_id: str):
+    """Yield SSE frames for a user's live reports.
+
+    Polls the event-bus queue with ``get_nowait`` (rather than awaiting
+    ``get``) so publishes arriving from the event-bus's own thread never touch
+    cross-loop future semantics.
+    """
+    queue = bus.subscribe(user_id)
+    try:
+        yield ": connected\n\n"
+        while True:
+            try:
+                event = queue.get_nowait()
+            except asyncio.QueueEmpty:
+                await asyncio.sleep(0.5)
+                continue
+            yield f"data: {json.dumps(event, separators=(',', ':'))}\n\n"
+    finally:
+        bus.unsubscribe(user_id, queue)
 
 
 @router.post("/stream", response_model=LogStreamOut)
@@ -98,13 +127,7 @@ def stream_logs(
     user_id: str | None = Depends(get_current_user_id_optional),
 ):
     """Analyze a batch of log lines, explain any errors, and persist them."""
-    # Choose the AI provider: the uploader's own Groq key wins, else the server's.
-    explainer: GroqErrorExplainer | None = None
-    if batch.groq_api_key:
-        explainer = GroqErrorExplainer(
-            model=batch.groq_model or config.settings.groq_model,
-            api_key=batch.groq_api_key,
-        )
+    explainer = _pick_explainer(batch.groq_api_key, batch.groq_model)
 
     # Auth: prefer Relog credentials; a plain Groq key is also accepted if
     # no Relog auth was supplied (the Groq key doubles as identity).
@@ -116,7 +139,7 @@ def stream_logs(
             )
         user_id = _ephemeral_user(batch.groq_api_key)
 
-    results = _analyze_and_persist(
+    results = analyze_and_persist(
         db,
         user_id=user_id,
         source=batch.source,
@@ -138,8 +161,8 @@ def analyze_source(
     db: Session = Depends(get_db),
     user_id: str = Depends(get_current_user_id),
 ):
-    """Connect a source and run the agent: read a log file tail, analyze, persist."""
-    path = Path(body.path).expanduser()
+    """One-shot: read a log file tail on the backend, analyze, persist."""
+    path = _resolve_allowed_log_path(body.path)
     if not path.is_file():
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -151,7 +174,7 @@ def analyze_source(
     # Read the last ``tail_lines`` lines.
     lines: list[str] = []
     try:
-        with open(path, encoding="utf-8", errors="replace") as handle:
+        with open(path, "rb") as handle:
             # Walk backwards for the tail without loading the whole file.
             size = handle.seek(0, 2)
             block_size = 8192
@@ -184,19 +207,12 @@ def analyze_source(
             detail="The log file is empty — no lines to analyze.",
         )
 
-    explainer: GroqErrorExplainer | None = None
-    if body.groq_api_key:
-        explainer = GroqErrorExplainer(
-            model=body.groq_model or config.settings.groq_model,
-            api_key=body.groq_api_key,
-        )
-
-    results = _analyze_and_persist(
+    results = analyze_and_persist(
         db,
         user_id=user_id,
         source=source,
         lines=lines,
-        explainer=explainer,
+        explainer=_pick_explainer(body.groq_api_key, body.groq_model),
     )
 
     return AnalyzeResponse(
@@ -205,3 +221,57 @@ def analyze_source(
         errors_found=len(results),
         reports=results,
     )
+
+
+@router.get("/events")
+async def stream_events(
+    user_id: str = Depends(get_current_user_id),
+):
+    """Server-sent events: live reports for the authenticated user.
+
+    The dashboard subscribes here and renders each ``report`` event as it is
+    produced by the agent, a gated watcher, or a one-shot analysis.
+    """
+    return StreamingResponse(
+        _sse_stream(user_id),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@router.post("/watch", response_model=WatchInfo)
+def watch_source(
+    body: WatchRequest,
+    user_id: str = Depends(get_current_user_id),
+):
+    """Start continuously tailing a log file inside an allowed directory.
+
+    New lines are analyzed periodically in the background; reports are
+    persisted and pushed to the user's live feed.
+    """
+    path = _resolve_allowed_log_path(body.path)
+    if not path.is_file():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Log file not found: {body.path}",
+        )
+    info = watch_registry.start(user_id, path, body.source)
+    return WatchInfo(path=info.path, source=info.source)
+
+
+@router.post("/watch/stop", response_model=WatchStopStatus)
+def stop_watch(
+    body: WatchStopRequest,
+    user_id: str = Depends(get_current_user_id),
+):
+    """Stop the watcher for a path (idempotent)."""
+    stopped = watch_registry.stop(user_id, body.path)
+    return WatchStopStatus(stopped=stopped)
+
+
+@router.get("/watchers", response_model=list[WatchInfo])
+def list_watchers(
+    user_id: str = Depends(get_current_user_id),
+):
+    """Return the user's currently running watchers."""
+    return watch_registry.list(user_id)

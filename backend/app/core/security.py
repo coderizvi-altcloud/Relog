@@ -1,7 +1,7 @@
 """Security primitives: password hashing, JWT tokens, API key helpers.
 
 Follows current practice for a FastAPI app:
-* Passwords are hashed with bcrypt (via passlib) and never stored in plaintext.
+* Passwords are hashed with bcrypt and never stored in plaintext.
 * Access tokens are short-lived JWTs signed with HS256.
 * Refresh tokens are opaque random strings stored server-side (see
   ``core.redis_cache``) so they can be revoked/wheel-rotated.
@@ -14,12 +14,19 @@ import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+import bcrypt
 import jwt
-from passlib.context import CryptContext
 
 from .config import settings
 
-pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+_BCRYPT_MAX_BYTES = 72
+
+
+def _password_bytes(password: str) -> bytes:
+    encoded = password.encode("utf-8")
+    if len(encoded) > _BCRYPT_MAX_BYTES:
+        raise ValueError(f"password cannot be longer than {_BCRYPT_MAX_BYTES} bytes")
+    return encoded
 
 
 # --- Password hashing ------------------------------------------------------
@@ -27,12 +34,18 @@ pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
 def hash_password(password: str) -> str:
     """Return a salted bcrypt hash suitable for storage."""
-    return pwd_context.hash(password)
+    return bcrypt.hashpw(_password_bytes(password), bcrypt.gensalt()).decode("utf-8")
 
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
     """Return ``True`` if ``plain_password`` matches ``hashed_password``."""
-    return pwd_context.verify(plain_password, hashed_password)
+    try:
+        return bcrypt.checkpw(
+            _password_bytes(plain_password),
+            hashed_password.encode("utf-8"),
+        )
+    except ValueError:
+        return False
 
 
 # --- JWT access tokens -----------------------------------------------------

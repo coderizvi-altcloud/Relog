@@ -260,6 +260,65 @@ async function loadHistory() {
 }
 $('refresh-history').addEventListener('click', loadHistory);
 
+// ───────────────────────── Watch a log source (continuous) ─────────────────────────
+let watchPath = null;
+
+async function refreshWatchers() {
+  if (!settings.relogKey) return;
+  try {
+    const watches = await api('/api/v1/logs/watchers');
+    if (watches.length) {
+      watchPath = watches[watches.length - 1].path;
+      $('watch-path').value = watchPath;
+      renderWatchState();
+    }
+  } catch {}
+}
+
+async function startWatch() {
+  if (!settings.relogKey) { toast('Set a Relog key in Settings first', 'warn'); return; }
+  const path = $('watch-path').value.trim();
+  if (!path) { toast('Enter the path of a log file on the backend', 'warn'); return; }
+  $('watch-btn').disabled = true;
+  try {
+    const w = await api('/api/v1/logs/watch', { method: 'POST', body: { path } });
+    watchPath = w.path;
+    renderWatchState();
+    toast(`Now watching ${w.path} — new errors stream to the Live feed`, 'ok');
+    switchTab('live');
+    startLive();
+  } catch (e) { toast(e.message, 'err'); }
+  finally { $('watch-btn').disabled = false; }
+}
+
+async function stopWatch() {
+  if (!watchPath) return;
+  const path = watchPath;
+  $('stop-watch-btn').disabled = true;
+  try {
+    await api('/api/v1/logs/watch/stop', { method: 'POST', body: { path } });
+    watchPath = null;
+  } catch (e) { toast(e.message, 'err'); }
+  finally {
+    $('stop-watch-btn').disabled = false;
+    renderWatchState();
+  }
+}
+
+function renderWatchState() {
+  const status = $('watch-status');
+  const watchBtn = $('watch-btn');
+  const stopBtn = $('stop-watch-btn');
+  watchBtn.classList.toggle('hidden', !!watchPath);
+  stopBtn.classList.toggle('hidden', !watchPath);
+  if (watchPath) {
+    status.classList.remove('hidden');
+    status.innerHTML = `Watching <code class="text-cyan-300">${escapeHtml(watchPath)}</code> — detected errors appear instantly in the Live feed.`;
+  } else {
+    status.classList.add('hidden');
+  }
+}
+
 // ───────────────────────── Settings modal ─────────────────────────
 function openSettings() {
   $('set-url').value = settings.url;
@@ -276,9 +335,14 @@ function saveSettings() {
   persist();
   closeSettings();
   toast(settings.relogKey ? 'Connected — live feed active' : 'Saved; add a Relog key to enable the live feed', 'ok');
-  if (settings.relogKey) setTimeout(startLive, 150);
+  if (settings.relogKey) { refreshWatchers(); setTimeout(startLive, 150); }
 }
 $('settings-btn').addEventListener('click', openSettings);
 
+// ───────────────────────── Applies last ─────────────────────────
+$('watch-btn').addEventListener('click', startWatch);
+$('stop-watch-btn').addEventListener('click', stopWatch);
+
 // ───────────────────────── Init ─────────────────────────
 switchTab('live');
+if (settings.relogKey) refreshWatchers();

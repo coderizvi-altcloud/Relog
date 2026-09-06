@@ -6,7 +6,7 @@ from fastapi import Depends, HTTPException, Header, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ...core.database import AsyncSessionLocal, SessionLocal
+from ...core.database import SessionLocal, get_async_db
 from ...core.rate_limit import limiter
 from ...core.security import decode_access_token
 from ...crud.api_key import find_user_id_by_key
@@ -90,9 +90,14 @@ def get_current_user_id_optional(
 
 async def get_current_user_async(
     credentials: HTTPAuthorizationCredentials | None = Depends(_bearer),
-    db: AsyncSession = Depends(lambda: AsyncSessionLocal()),
+    db: AsyncSession = Depends(get_async_db),
 ) -> User:
-    """Return the authenticated ``User`` row (async path)."""
+    """Return the authenticated ``User`` row (async path).
+
+    Uses the blessed ``get_async_db`` generator dependency (context-managed),
+    so the DB session is always closed instead of leaking a per-request
+    ``AsyncSessionLocal()`` connection.
+    """
     user_id = _resolve_user_id(api_key=None, credentials=credentials)
     if user_id is None:
         raise HTTPException(

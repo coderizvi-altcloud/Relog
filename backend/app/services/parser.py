@@ -46,7 +46,9 @@ def is_error_line(text: str) -> tuple[bool, str]:
     gate expensive LLM calls.
     """
     low = text.lower()
-    tokens = _LEVEL_PATTERN.findall(text)
+    # findall captures the matched text with its original case; normalise it so
+    # an uppercase "ERROR" token is recognised as an error level.
+    tokens = [t.lower() for t in _LEVEL_PATTERN.findall(text)]
 
     has_error_token = any(t in tokens for t in
                           ("error", "fatal", "critical", "severe", "exception", "warn", "warning"))

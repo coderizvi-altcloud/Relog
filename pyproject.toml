@@ -15,7 +15,7 @@ dependencies = [
     "aiosqlite",
     "pydantic-settings>=2.0",
     "PyJWT>=2.8",
-    "passlib[bcrypt]>=1.7.4",
+    "bcrypt>=4.0.1",
     "email-validator",
     "python-multipart",
     "python-dotenv",
