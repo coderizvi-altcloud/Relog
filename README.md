@@ -17,10 +17,26 @@ marker words like "timeout", "connection refused", "traceback") and asks Groq
 to explain each one. With `--once` it reads the file once, prints the full
 list of errors with their fixes, and exits.
 
-## 1. Install (from anywhere)
+## 1. Install
+
+> **Ubuntu/Debian note:** recent releases (24.04+, Debian 12+) ship a
+> PEP 668 "externally managed" Python, so a plain `pip install ...` fails with
+> *"This environment is externally managed"*. Use **pipx** (recommended for CLI
+> tools) or your own venv — do **not** use `--break-system-packages`.
+
+**Option A — pipx** (isolated venvs per tool, PATH-friendly):
 
 ```bash
-pip install "relog-agent @ git+https://github.com/coderizvi-altcloud/Relog.git#subdirectory=agent"
+# once: sudo apt install pipx && pipx ensurepath
+pipx install "relog-agent @ git+https://github.com/coderizvi-altcloud/Relog.git#subdirectory=agent"
+```
+
+**Option B — your own virtual environment:**
+
+```bash
+python3 -m venv ~/.venvs/relog
+~/.venvs/relog/bin/pip install "relog-agent @ git+https://github.com/coderizvi-altcloud/Relog.git#subdirectory=agent"
+~/.venvs/relog/bin/relog-agent --version   # then prefix commands, or alias it
 ```
 
 Because the repo is private, authenticate once on the machine:
@@ -30,6 +46,9 @@ gh auth login        # or a GitHub PAT with 'repo' scope
 ```
 
 Works on any machine with Python ≥ 3.10 (only dependency: `httpx`).
+
+**Uninstall:** `pipx uninstall relog-agent` (Option A) or delete the venv
+(`rm -rf ~/.venvs/relog`, Option B).
 
 ## 2. Get a free Groq API key
 
